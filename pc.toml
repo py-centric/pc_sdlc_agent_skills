@@ -1,0 +1,15 @@
+[project]
+name = "pc_sdlc_agent_skills"
+layer = "layer0_foundations"
+layer_code = "L0"
+version = "0.1.0"
+engagement_tier = "internal"
+license_posture = "osi-permissive"
+license = "MIT"
+spec = "docs/subsystems/layer0_foundations/pc_sdlc_agent_skills.md"
+
+[surfaces]
+ui = { status = "none", target = "none" }
+tui = { status = "none", target = "none" }
+cli = { status = "active", target = "python-stdlib" }
+mcp = { status = "optional", target = "stdio-jsonrpc" }
