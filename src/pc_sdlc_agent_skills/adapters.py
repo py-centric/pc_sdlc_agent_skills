@@ -211,7 +211,7 @@ class GitDiffAnalyzer:
                     modules = module_checker.check(spec.__class__.__module__)  # type: ignore[arg-type]
                     if modules:
                         report.modules_exceeding_limit = modules
-                except OSError:
+                except (OSError, AttributeError):
                     pass
             return report
 

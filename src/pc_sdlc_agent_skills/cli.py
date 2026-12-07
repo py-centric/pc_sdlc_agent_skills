@@ -155,7 +155,7 @@ def cmd_analyze_diff(args: Any) -> int:
         _emit_json(receipt)
         return 0
 
-    except (OSError, ValueError) as exc:  # pragma: no cover - defensive
+    except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as exc:  # pragma: no cover - defensive
         _emit_json(
             {"error": f"Failed to analyze diff: {exc}"},
             stderr=f"Error: failed to analyze diff: {exc}\n",
@@ -205,7 +205,7 @@ def cmd_module_size(args: Any) -> int:
         _emit_json(receipt)
         return 0
 
-    except (OSError, ValueError) as exc:  # pragma: no cover - defensive
+    except (OSError, ValueError, RuntimeError) as exc:  # pragma: no cover - defensive
         _emit_json(
             {"error": f"Failed to check module size: {exc}"},
             stderr=f"Error: failed to check module size: {exc}\n",
@@ -246,7 +246,7 @@ def cmd_generate(args: Any) -> int:
         _emit_json(receipt)
         return 0
 
-    except (OSError, ValueError) as exc:  # pragma: no cover - defensive
+    except (OSError, ValueError, RuntimeError) as exc:  # pragma: no cover - defensive
         _emit_json(
             {"error": f"Failed to generate skill pack: {exc}"},
             stderr=f"Error: failed to generate skill pack: {exc}\n",

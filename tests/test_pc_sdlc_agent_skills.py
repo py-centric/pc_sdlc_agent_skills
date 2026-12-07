@@ -943,26 +943,30 @@ class TestMarkdownSpecParserExtended:
 class TestGitDiffAnalyzerExtended:
     """Extended tests for GitDiffAnalyzer edge cases."""
 
-    def test_analyze_empty_diff_with_module_checker(self, tmp_path: Path) -> None:
+    def test_analyze_empty_diff_with_module_checker(self, tmp_path: Path, monkeypatch: Any) -> None:
         """Analyze empty diff with module checker."""
         from pc_sdlc_agent_skills.domain import SpecModel
         spec = SpecModel(requirements=[])
         analyzer = GitDiffAnalyzer()
         checker = WalkDirModuleChecker()
-        # Create a file that exceeds limit
+        # Create a file that exceeds limit in the temp directory
         large_file = tmp_path / "large.py"
         large_file.write_text("\n".join([f"line {i}" for i in range(401)]) + "\n", encoding="utf-8")
+        # Change to temp directory so relative paths work
+        monkeypatch.chdir(tmp_path)
         # Pass the spec module path (which won't match)
         report = analyzer.analyze(spec, "", module_checker=checker)
         # Should not crash
         assert report is not None
 
-    def test_analyze_diff_with_module_violations(self, tmp_path: Path) -> None:
+    def test_analyze_diff_with_module_violations(self, tmp_path: Path, monkeypatch: Any) -> None:
         """Analyze diff with module size violations in changed files."""
         from pc_sdlc_agent_skills.domain import SpecModel
         spec = SpecModel(requirements=[])
         analyzer = GitDiffAnalyzer()
         checker = WalkDirModuleChecker()
+        # Change to temp directory so relative paths work
+        monkeypatch.chdir(tmp_path)
         # Create a large file in a subdirectory matching the diff path
         large_file = tmp_path / "b" / "large.py"
         large_file.parent.mkdir(parents=True)
@@ -992,12 +996,14 @@ class TestGitDiffAnalyzerExtended:
         report = analyzer.analyze(spec, diff_text)
         assert "Scope creep phrases detected" in report.report
 
-    def test_analyze_diff_with_module_violations_report(self, tmp_path: Path) -> None:
+    def test_analyze_diff_with_module_violations_report(self, tmp_path: Path, monkeypatch: Any) -> None:
         """Analyze diff produces report text for module violations."""
         from pc_sdlc_agent_skills.domain import SpecModel
         spec = SpecModel(requirements=[])
         analyzer = GitDiffAnalyzer()
         checker = WalkDirModuleChecker()
+        # Change to temp directory so relative paths work
+        monkeypatch.chdir(tmp_path)
         large_file = tmp_path / "b" / "large.py"
         large_file.parent.mkdir(parents=True)
         large_file.write_text("\n".join([f"line {i}" for i in range(401)]) + "\n", encoding="utf-8")
@@ -1195,7 +1201,7 @@ class TestCliAnalyzeDiffExtended:
         diff_file.write_text("some diff", encoding="utf-8")
 
         # Monkeypatch parser to raise exception
-        def failing_parse(path):
+        def failing_parse(*args: Any, **kwargs: Any) -> None:
             raise RuntimeError("Parse failed")
 
         monkeypatch.setattr("pc_sdlc_agent_skills.adapters.MarkdownSpecParser.parse", failing_parse)
@@ -1249,7 +1255,7 @@ class TestCliModuleSizeExtended:
         test_file.write_text("x = 1\n", encoding="utf-8")
 
         # Monkeypatch checker to raise exception
-        def failing_check(path):
+        def failing_check(*args: Any, **kwargs: Any) -> None:
             raise RuntimeError("Check failed")
 
         monkeypatch.setattr("pc_sdlc_agent_skills.adapters.WalkDirModuleChecker.check", failing_check)
@@ -1285,7 +1291,7 @@ class TestCliGenerateExtended:
     def test_generate_exception_handling(self, tmp_path: Path, capfd: Any, monkeypatch: Any) -> None:
         """Generate handles exceptions."""
         # Monkeypatch generator to raise exception
-        def failing_generate(name, target_dir):
+        def failing_generate(*args: Any, **kwargs: Any) -> None:
             raise RuntimeError("Generate failed")
 
         monkeypatch.setattr("pc_sdlc_agent_skills.adapters.SkillPackGenerator.generate", failing_generate)
