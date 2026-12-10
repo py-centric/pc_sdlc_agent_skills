@@ -475,9 +475,11 @@ class TestTarGzBundleWriter:
         with tarfile.open(result_path, "r:gz") as tar:
             for member in tar.getmembers():
                 if member.isfile():
-                    data = tar.extractfile(member).read().decode("utf-8")
-                    parsed = json.loads(data)
-                    assert parsed == pack
+                    file_obj = tar.extractfile(member)
+                    if file_obj is not None:
+                        data = file_obj.read().decode("utf-8")
+                        parsed = json.loads(data)
+                        assert parsed == pack
 
 
 class TestSkillPackGenerator:

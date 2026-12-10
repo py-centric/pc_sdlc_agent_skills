@@ -55,7 +55,6 @@ class MarkdownSpecParser:
         if not content.startswith("---"):
             return {}, content
 
-        # Find the closing ---
         parts = content.split("---", 2)
         if len(parts) < 3:
             return {}, content
@@ -72,47 +71,93 @@ class MarkdownSpecParser:
                 fm[key.strip()] = val.strip()
         return fm, body
 
-    def _extract_requirements_from_body(self, body: str) -> list[Requirement]:
-        """Extract Requirement objects from the body text.
+    def _parse_requirement_line(self, line_stripped: str) -> Requirement | None:
+        """Parse a single line for a requirement.
 
-        Looks for lines matching: REQ-XXXX: description
-        or:  - REQ-XXXX: description
+        Looks for: REQ-XXXX: description or - REQ-XXXX: description
+        Returns None if no requirement found.
         """
+        m = re.match(r"^[*-]?\s*(REQ-\d+):\s*(.*)", line_stripped)
+        if not m:
+            return None
+        req_id_str = m.group(1)
+        req_text = m.group(2).strip()
+        try:
+            req_id = parse_requirement_id(req_id_str)
+        except ValueError:
+            req_id = req_id_str
+        return Requirement(
+            id=req_id,
+            section=0,
+            text=req_id_str + ": " + req_text if req_text else req_id_str,
+            traceable=parse_text_traceable(req_text),
+        )
+
+    def _parse_standalone_req(self, line_stripped: str) -> Requirement | None:
+        """Parse a standalone REQ-XXXX in a line (no colon)."""
+        mm = self._REQ_ID_PATTERN.search(line_stripped)
+        if not mm:
+            return None
+        req_id_str = mm.group(0)
+        rest = line_stripped[len(req_id_str):].strip()
+        return Requirement(
+            id=req_id_str,
+            section=0,
+            text=req_id_str + ": " + rest if rest else req_id_str,
+            traceable=parse_text_traceable(rest),
+        )
+
+    def _extract_requirements_from_body(self, body: str) -> list[Requirement]:
+        """Extract Requirement objects from the body text."""
         requirements: list[Requirement] = []
         for line in body.splitlines():
             line_stripped = line.strip()
-            # Match "REQ-XXXX: ..." at start of line (possibly with leading
-            # whitespace or bullet prefix)
-            m = re.match(r"^[*-]?\s*(REQ-\d+):\s*(.*)", line_stripped)
-            if m:
-                req_id_str = m.group(1)
-                req_text = m.group(2).strip()
+            req = self._parse_requirement_line(line_stripped)
+            if req:
+                requirements.append(req)
+            else:
+                req = self._parse_standalone_req(line_stripped)
+                if req:
+                    requirements.append(req)
+        return requirements
+
+    def _build_metadata(self, fm: dict[str, str]) -> tuple[dict[str, Any], int]:
+        """Build metadata dict and default section from front-matter."""
+        metadata: dict[str, Any] = {}
+        default_section = 1
+        for key, val in fm.items():
+            key_lower = key.lower()
+            if key_lower not in {"requirements", "req", "section"}:
+                metadata[key] = val
+            elif key_lower == "section":
                 try:
-                    req_id = parse_requirement_id(req_id_str)
+                    default_section = int(val)
+                    metadata["default_section"] = default_section
                 except ValueError:
-                    req_id = req_id_str
-                requirements.append(
-                    Requirement(
-                        id=req_id,
-                        section=0,
-                        text=req_id_str + ": " + req_text if req_text else req_id_str,
-                        traceable=parse_text_traceable(req_text),
+                    pass
+        return metadata, default_section
+
+    def _parse_front_matter_requirements(
+        self, fm: dict[str, str], default_section: int
+    ) -> list[Requirement]:
+        """Parse requirements from front-matter if no body requirements found."""
+        requirements: list[Requirement] = []
+        if "requirements" in fm:
+            req_list = fm["requirements"]
+            ids = [s.strip() for s in req_list.split(",")]
+            for rid in ids:
+                try:
+                    parsed_id = parse_requirement_id(rid)
+                    requirements.append(
+                        Requirement(
+                            id=parsed_id,
+                            section=default_section,
+                            text=rid,
+                            traceable=True,
+                        )
                     )
-                )
-            # Also try standalone REQ-XXXX in line (no colon)
-            mm = self._REQ_ID_PATTERN.search(line_stripped)
-            if mm and not m:  # avoid double-matching when colon form matched
-                req_id_str = mm.group(0)
-                # Take the rest of the line as text
-                rest = line_stripped[len(req_id_str):].strip()
-                requirements.append(
-                    Requirement(
-                        id=req_id_str,
-                        section=0,
-                        text=req_id_str + ": " + rest if rest else req_id_str,
-                        traceable=parse_text_traceable(rest),
-                    )
-                )
+                except ValueError:
+                    pass
         return requirements
 
     def parse(self, path: Path) -> SpecModel:
@@ -128,42 +173,13 @@ class MarkdownSpecParser:
         fm, body = self._parse_front_matter(raw)
 
         requirements = self._extract_requirements_from_body(body)
-
-        # Build metadata from front-matter, excluding known keys
-        metadata: dict[str, Any] = {}
-        for key, val in fm.items():
-            key_lower = key.lower()
-            if key_lower not in {"requirements", "req", "section"}:
-                metadata[key] = val
-
-        # Try to parse section number from front-matter
-        if "section" in fm:
-            try:
-                metadata["default_section"] = int(fm["section"])
-            except ValueError:
-                pass
+        metadata, default_section = self._build_metadata(fm)
 
         spec = SpecModel(requirements=requirements, metadata=metadata)
 
-        # If no requirements were found via pattern, also check for
-        # explicitly listed requirements in front-matter
-        if not requirements and "requirements" in fm:
-            req_list = fm["requirements"]
-            # Try to parse as comma-separated IDs
-            ids = [s.strip() for s in req_list.split(",")]
-            for rid in ids:
-                try:
-                    parsed_id = parse_requirement_id(rid)
-                    spec.add_requirement(
-                        Requirement(
-                            id=parsed_id,
-                            section=metadata.get("default_section", 1),
-                            text=rid,
-                            traceable=True,
-                        )
-                    )
-                except ValueError:
-                    pass
+        if not requirements:
+            fm_requirements = self._parse_front_matter_requirements(fm, default_section)
+            spec.requirements.extend(fm_requirements)
 
         return spec
 
@@ -178,6 +194,57 @@ class GitDiffAnalyzer:
 
     Uses ``subprocess`` to call ``git diff`` - no third-party git bindings.
     """
+
+    def _create_empty_report(self, spec: SpecModel, diff_text: str) -> TraceabilityReport:
+        """Create an empty report when there's no diff."""
+        return TraceabilityReport(
+            spec=spec,
+            diff_text=diff_text,
+            missing_traces=[],
+            scope_creep_phrases=[],
+            modules_exceeding_limit=[],
+        )
+
+    def _check_module_sizes(
+        self,
+        file_paths: list[str],
+        module_checker: ModuleSizePort | None,
+    ) -> list[ModuleViolation]:
+        """Check module sizes for a list of file paths."""
+        violations: list[ModuleViolation] = []
+        if module_checker is not None:
+            for file_path in file_paths:
+                try:
+                    file_violations = module_checker.check(Path(file_path))
+                    violations.extend(file_violations)
+                except OSError:
+                    pass
+        return violations
+
+    def _build_report_lines(
+        self,
+        missing_traces: list[str],
+        scope_creep_phrases: list[ScopePhrase],
+        modules_exceeding_limit: list[ModuleViolation],
+    ) -> str:
+        """Build the report summary string."""
+        report_lines: list[str] = []
+        if missing_traces:
+            report_lines.append(
+                f"Missing traceability for requirement IDs: {', '.join(missing_traces)}"
+            )
+        if scope_creep_phrases:
+            phrase_descs = "; ".join(p.value for p in scope_creep_phrases)
+            report_lines.append(f"Scope creep phrases detected: {phrase_descs}")
+
+        if modules_exceeding_limit:
+            module_descs = "; ".join(
+                f"{v.path}:{v.line_count} lines"
+                for v in modules_exceeding_limit
+            )
+            report_lines.append(f"Module size violations: {module_descs}")
+
+        return "\n".join(report_lines) if report_lines else ""
 
     def analyze(
         self,
@@ -196,68 +263,20 @@ class GitDiffAnalyzer:
             A TraceabilityReport with missing traces and scope creep flags.
         """
         if not diff_text.strip():
-            # No diff - nothing to analyze
-            report = TraceabilityReport(
-                spec=spec,
-                diff_text=diff_text,
-                missing_traces=[],
-                scope_creep_phrases=[],
-                modules_exceeding_limit=[],
-            )
-            # Still run module checker if provided (e.g., on spec files)
-            if module_checker is not None:
-                # Check spec file itself for size violations
-                try:
-                    modules = module_checker.check(spec.__class__.__module__)  # type: ignore[arg-type]
-                    if modules:
-                        report.modules_exceeding_limit = modules
-                except (OSError, AttributeError):
-                    pass
-            return report
+            return self._create_empty_report(spec, diff_text)
 
-        # Parse changed file paths from the diff
         changed_files = self._extract_changed_files(diff_text)
-
-        # Parse requirement IDs mentioned in the diff
         mentioned_ids = self._extract_mentioned_requirement_ids(diff_text, changed_files)
 
-        # Determine which spec requirements are NOT mentioned in the diff
         mentioned_set = set(mentioned_ids)
         all_spec_ids = {req.id for req in spec.requirements}
         missing_ids = all_spec_ids - mentioned_set
-
         missing_traces = sorted(missing_ids)
 
-        # Detect compound scope phrases in the diff
         scope_creep_phrases = self._detect_scope_creep_phrases(diff_text)
+        modules_exceeding_limit = self._check_module_sizes(changed_files, module_checker)
 
-        # Check module sizes for any newly referenced files
-        modules_exceeding_limit: list[ModuleViolation] = []
-        if module_checker is not None:
-            for file_path in changed_files:
-                try:
-                    violations = module_checker.check(Path(file_path))
-                    modules_exceeding_limit.extend(violations)
-                except OSError:
-                    pass
-
-        report_lines: list[str] = []
-        if missing_traces:
-            report_lines.append(
-                f"Missing traceability for requirement IDs: {', '.join(missing_traces)}"
-            )
-        if scope_creep_phrases:
-            phrase_descs = "; ".join(p.value for p in scope_creep_phrases)
-            report_lines.append(f"Scope creep phrases detected: {phrase_descs}")
-
-        if modules_exceeding_limit:
-            module_descs = "; ".join(
-                f"{v.path}:{v.line_count} lines"
-                for v in modules_exceeding_limit
-            )
-            report_lines.append(f"Module size violations: {module_descs}")
-
-        report = "\n".join(report_lines) if report_lines else ""
+        report = self._build_report_lines(missing_traces, scope_creep_phrases, modules_exceeding_limit)
 
         return TraceabilityReport(
             spec=spec,

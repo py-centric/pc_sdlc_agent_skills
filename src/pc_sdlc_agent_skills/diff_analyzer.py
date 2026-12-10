@@ -27,6 +27,58 @@ class GitDiffAnalyzer:
     Uses ``subprocess`` to call ``git diff`` \u2014 no third-party git bindings.
     """
 
+    def _create_empty_report(self, spec: SpecModel, diff_text: str, module_checker: ModuleSizePort | None) -> TraceabilityReport:
+        """Create an empty report when there's no diff."""
+        report = TraceabilityReport(
+            spec=spec,
+            diff_text=diff_text,
+            missing_traces=[],
+            scope_creep_phrases=[],
+            modules_exceeding_limit=[],
+        )
+        return report
+
+    def _check_module_sizes(
+        self,
+        file_paths: list[str],
+        module_checker: ModuleSizePort | None,
+    ) -> list[ModuleViolation]:
+        """Check module sizes for a list of file paths."""
+        violations: list[ModuleViolation] = []
+        if module_checker is not None:
+            for file_path in file_paths:
+                try:
+                    file_violations = module_checker.check(Path(file_path))
+                    violations.extend(file_violations)
+                except OSError:
+                    pass
+        return violations
+
+    def _build_report_lines(
+        self,
+        missing_traces: list[str],
+        scope_creep_phrases: list[ScopePhrase],
+        modules_exceeding_limit: list[ModuleViolation],
+    ) -> str:
+        """Build the report summary string."""
+        report_lines: list[str] = []
+        if missing_traces:
+            report_lines.append(
+                f"Missing traceability for requirement IDs: {', '.join(missing_traces)}"
+            )
+        if scope_creep_phrases:
+            phrase_descs = "; ".join(p.value for p in scope_creep_phrases)
+            report_lines.append(f"Scope creep phrases detected: {phrase_descs}")
+
+        if modules_exceeding_limit:
+            module_descs = "; ".join(
+                f"{v.path}:{v.line_count} lines"
+                for v in modules_exceeding_limit
+            )
+            report_lines.append(f"Module size violations: {module_descs}")
+
+        return "\n".join(report_lines) if report_lines else ""
+
     def analyze(
         self,
         spec: SpecModel,
@@ -45,23 +97,7 @@ class GitDiffAnalyzer:
         """
         if not diff_text.strip():
             # No diff \u2014 nothing to analyze
-            report = TraceabilityReport(
-                spec=spec,
-                diff_text=diff_text,
-                missing_traces=[],
-                scope_creep_phrases=[],
-                modules_exceeding_limit=[],
-            )
-            # Still run module checker if provided (e.g., on spec files)
-            if module_checker is not None:
-                # Check spec file itself for size violations
-                try:
-                    modules = module_checker.check(spec.__class__.__module__)  # type: ignore[arg-type]
-                    if modules:
-                        report.modules_exceeding_limit = modules
-                except OSError:
-                    return report
-            return report
+            return self._create_empty_report(spec, diff_text, module_checker)
 
         # Parse changed file paths from the diff
         changed_files = self._extract_changed_files(diff_text)
@@ -80,32 +116,9 @@ class GitDiffAnalyzer:
         scope_creep_phrases = self._detect_scope_creep_phrases(diff_text)
 
         # Check module sizes for any newly referenced files
-        modules_exceeding_limit: list[ModuleViolation] = []
-        if module_checker is not None:
-            for file_path in changed_files:
-                try:
-                    violations = module_checker.check(Path(file_path))
-                    modules_exceeding_limit.extend(violations)
-                except OSError:
-                    return report
+        modules_exceeding_limit = self._check_module_sizes(changed_files, module_checker)
 
-        report_lines: list[str] = []
-        if missing_traces:
-            report_lines.append(
-                f"Missing traceability for requirement IDs: {', '.join(missing_traces)}"
-            )
-        if scope_creep_phrases:
-            phrase_descs = "; ".join(p.value for p in scope_creep_phrases)
-            report_lines.append(f"Scope creep phrases detected: {phrase_descs}")
-
-        if modules_exceeding_limit:
-            module_descs = "; ".join(
-                f"{v.path}:{v.line_count} lines"
-                for v in modules_exceeding_limit
-            )
-            report_lines.append(f"Module size violations: {module_descs}")
-
-        report = "\n".join(report_lines) if report_lines else ""
+        report = self._build_report_lines(missing_traces, scope_creep_phrases, modules_exceeding_limit)
 
         return TraceabilityReport(
             spec=spec,

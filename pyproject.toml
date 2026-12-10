@@ -1,6 +1,6 @@
 [project]
 name = "pc_sdlc_agent_skills"
-version = "0.1.0"
+version = "1.0.0"
 description = "PyCentric minimal-dependency white-room subsystem: pc_sdlc_agent_skills"
 requires-python = ">=3.12"
 dependencies = []
